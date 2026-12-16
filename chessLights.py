@@ -78,27 +78,28 @@ def ledToSend(array):
 	return led128
 
 # Algebraic notation converted to the index number needed
+#
+# CRASH FIX: this used to read square[0] and square[1] without checking
+# them. A string shorter than 2 characters (e.g. "e") raised IndexError,
+# and a non-digit rank (e.g. "ex") raised ValueError from int(). Any
+# unknown file letter (e.g. "z9") also silently became file "a".
+#
+# Now the input is checked first. A bad square returns None instead of
+# crashing, so whoever calls this must check for None before using it.
 def location(square):
-	alg :int = 0
-	
-	if square[0] == "b":
-		alg = 1
-	elif square[0] == "c":
-		alg = 2
-	elif square[0] == "d":
-		alg = 3
-	elif square[0] == "e":
-		alg = 4
-	elif square[0] == "f":
-		alg = 5
-	elif square[0] == "g":
-		alg = 6
-	elif square[0] == "h":
-		alg = 7
-	else:
-		alg = 0
-	
-	index :int= int(square[1]) - 1
+	files = "abcdefgh"
+	ranks = "12345678"
+
+	# Must be exactly a file letter followed by a rank number, like "e4".
+	if not isinstance(square, str) or len(square) != 2:
+		return None
+	fileLetter = square[0].lower()
+	rankDigit = square[1]
+	if fileLetter not in files or rankDigit not in ranks:
+		return None
+
+	alg :int = files.index(fileLetter)    # a=0, b=1 ... h=7
+	index :int = int(rankDigit) - 1       # rank 1 = row 0 ... rank 8 = row 7
 	index = index * 8 + alg
 	return index
 
@@ -175,6 +176,26 @@ def colorChecker(name):
 	pieceCharacter = name[0]
 	return pieceCharacter
 
+# CRASH FIX: the program used int(input(...)) directly. That crashed with
+# ValueError on anything that isn't a whole number ("abc", "", "4.5") and
+# with IndexError on numbers above 63. Negative numbers didn't crash, but
+# Python lists accept them and count from the end, so -1 quietly meant
+# square 63.
+#
+# This helper keeps asking until it gets a whole number from 0 to 63, so
+# every caller can trust the value is a real square on the board.
+def askSquare(prompt):
+	while True:
+		answer = input(prompt).strip()
+		try:
+			square = int(answer)
+		except ValueError:
+			print("Please enter a whole number from 0 to 63.")
+			continue
+		if 0 <= square <= 63:
+			return square
+		print("That square is off the board. Please enter 0 to 63.")
+
 #Fuck
 def liftedLegalMoves(where):
 	legalMoves = [sqblack for _ in range(64)]
@@ -184,10 +205,22 @@ def liftedLegalMoves(where):
 	boardRightEdge = [7, 15, 23, 31, 39, 47, 55, 63]
 	boardTopEdge = [56, 57, 58, 59, 60, 61, 62 ,63]
 	boardBottomEdge = [0, 1, 2, 3, 4, 5, 6, 7]
-	
+
+	# CRASH FIX: lifting an empty square made piece == "", and the very
+	# next line, piece[1], raised IndexError. An empty square has no
+	# moves, so stop here. The caller (bottom of the file) also refuses
+	# empty squares, but this guard keeps the function safe on its own.
+	if piece == "":
+		print("There is no piece on square", where)
+		return
+
 	#White Pawn
 	if piece[1] == "P":
-		if piece[0] == "w":
+		# CRASH FIX: a white pawn on the top row (56-63) has no square in
+		# front of it. where + 8, where + 7 and where + 9 are all past 63,
+		# so pieceIdentify() raised IndexError. Skip the pawn's moves when
+		# it's on the top row. (Promotion will handle that row later.)
+		if piece[0] == "w" and where not in boardTopEdge:
 			if pieceIdentify(where + 8) == "":
 				legalMoves[where + 8] = move
 				if 7 < where < 17 :
@@ -203,7 +236,11 @@ def liftedLegalMoves(where):
 						legalMoves[where + 9] = capture						
 	
 	#Black Pawn
-		if piece[0] == "b":
+		# Same problem mirrored for black: on the bottom row (0-7),
+		# where - 8, where - 9 and where - 7 are negative. That didn't
+		# crash, because negative list indexes count from the end, but it
+		# lit up squares on the opposite side of the board. Skip it.
+		if piece[0] == "b" and where not in boardBottomEdge:
 			if pieceIdentify(where - 8) == "":
 				legalMoves[where - 8] = move
 				if 47 < where < 56 :
@@ -240,16 +277,42 @@ def liftedLegalMoves(where):
 						if ((upCounter + 1)*8 + where) in boardTopEdge:
 							break
 
+			# CRASH FIX: LEFT and RIGHT were copied from the pawn capture
+			# code, so they looked at where + 7 and where + 9. Those are
+			# the diagonal squares one row up, not the squares beside
+			# the rook. On the top row (56-63) they are past 63, so a
+			# white rook there raised IndexError (e.g. 56 + 9 = 65).
+			#
+			# A rook slides sideways along its own row, one square at a
+			# time (where - 1 for left, where + 1 for right). It keeps
+			# going until it hits the edge of the board or a piece. It can
+			# capture a black piece but stops in front of a white one.
+			# The edge check runs before each step, so the index never
+			# leaves the rook's row and can't go off the board.
+
 			#LEFT
-			if where not in boardLeftEdge:
-				if pieceIdentify(where + 7) != "":
-					if colorChecker(pieceIdentify(where + 7)) == "b":
-						legalMoves[where + 7] = capture
+			square = where
+			while square not in boardLeftEdge:
+				square -= 1
+				target = pieceIdentify(square)
+				if target == "":
+					legalMoves[square] = move
+					continue
+				if colorChecker(target) == "b":
+					legalMoves[square] = capture
+				break
+
 			#RIGHT
-			if where not in boardRightEdge:
-				if pieceIdentify(where + 9) != "":
-					if colorChecker(pieceIdentify(where + 9)) == "b":
-						legalMoves[where + 9] = capture
+			square = where
+			while square not in boardRightEdge:
+				square += 1
+				target = pieceIdentify(square)
+				if target == "":
+					legalMoves[square] = move
+					continue
+				if colorChecker(target) == "b":
+					legalMoves[square] = capture
+				break
 			#DOWN
 	#White Knight
 	
@@ -261,7 +324,9 @@ def liftedLegalMoves(where):
 	
 	moveLights = ledToSend(legalMoves)
 	print(moveLights)
-	dropped = int(input("enter piece to be placed: "))
+	# CRASH FIX: askSquare() replaces int(input(...)). A typo or a
+	# number above 63 used to crash on the next line.
+	dropped = askSquare("enter piece to be placed: ")
 	boardState[dropped] = boardState[where]
 	boardState[where] = ""
 	checkerReset = ledToSend(boardLight64)
@@ -271,7 +336,13 @@ def liftedLegalMoves(where):
 	
 	
 print(boardState)			
-lifted = int(input("enter piece to be lifted: "))
+# CRASH FIX: askSquare() makes sure the input is a number from 0 to 63.
+# The loop also refuses empty squares, which used to crash
+# liftedLegalMoves() with an IndexError.
+lifted = askSquare("enter piece to be lifted: ")
+while pieceIdentify(lifted) == "":
+	print("There is no piece on that square. Pick a square with a piece.")
+	lifted = askSquare("enter piece to be lifted: ")
 liftedLegalMoves(lifted)
 
 #re-wrote the conversion of the 64 array to the future 128 wired led strip

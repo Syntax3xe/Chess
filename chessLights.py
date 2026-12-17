@@ -162,7 +162,7 @@ def kingLocation(piece):
 			return place
 
 whiteKing = kingLocation("wK")
-blackKind = kingLocation("bK")
+blackKing = kingLocation("bK")
 
 # Recorded as an index		
 lastMoved :int = 0
@@ -223,7 +223,9 @@ def liftedLegalMoves(where):
 		if piece[0] == "w" and where not in boardTopEdge:
 			if pieceIdentify(where + 8) == "":
 				legalMoves[where + 8] = move
-				if 7 < where < 17 :
+				# Only from the starting row (8-15). This was "< 17", which
+				# let a pawn on square 16 (a3) move two squares.
+				if 7 < where < 16 :
 					if pieceIdentify(where + 16) == "":
 						legalMoves[where + 16] = move
 			if where not in boardLeftEdge:
@@ -255,65 +257,37 @@ def liftedLegalMoves(where):
 					if colorChecker(pieceIdentify(where - 7)) == "w":
 						legalMoves[where - 7] = capture	
 	
-	#white Rook
+	#Rook (white or black)
 	if piece[1] == "R":
-		upCounter :int= 0
-		leftCounter = 0
-		rightCounter = 0
-		downCounter = 0
+		# The rook captures pieces of the other color and stops in front of
+		# its own. This used to be white-only, so a black rook lit nothing.
+		enemy = "b" if piece[0] == "w" else "w"
 
-		if piece[0] == "w":
-			#UP ---------------------------------------------
-			if where not in boardTopEdge:
-				for upCounter in range(8):
-					if pieceIdentify((upCounter + 1)*8 + where) != "":
-						if colorChecker(pieceIdentify((upCounter + 1)*8 + where)) == "b":
-							legalMoves[(upCounter + 1)*8 + where] = capture
-							break
-						else:
-							break
-					else:
-						legalMoves[(upCounter + 1)*8 + where] = move
-						if ((upCounter + 1)*8 + where) in boardTopEdge:
-							break
-
-			# CRASH FIX: LEFT and RIGHT were copied from the pawn capture
-			# code, so they looked at where + 7 and where + 9. Those are
-			# the diagonal squares one row up, not the squares beside
-			# the rook. On the top row (56-63) they are past 63, so a
-			# white rook there raised IndexError (e.g. 56 + 9 = 65).
-			#
-			# A rook slides sideways along its own row, one square at a
-			# time (where - 1 for left, where + 1 for right). It keeps
-			# going until it hits the edge of the board or a piece. It can
-			# capture a black piece but stops in front of a white one.
-			# The edge check runs before each step, so the index never
-			# leaves the rook's row and can't go off the board.
-
-			#LEFT
+		# CRASH FIX (earlier): LEFT and RIGHT used to look at where + 7 and
+		# where + 9, the pawn's diagonal squares, which ran past 63 on the
+		# top row. Now every direction steps one square at a time.
+		#
+		# Each direction is (step, edge): keep adding step until the square
+		# is on that edge or the rook hits a piece. The edge check runs
+		# before each step, so the index never leaves the board or wraps
+		# to another row. DOWN was missing before and is now included.
+		directions = [
+			(8, boardTopEdge),      # UP
+			(-8, boardBottomEdge),  # DOWN
+			(-1, boardLeftEdge),    # LEFT
+			(1, boardRightEdge),    # RIGHT
+		]
+		for step, edge in directions:
 			square = where
-			while square not in boardLeftEdge:
-				square -= 1
+			while square not in edge:
+				square += step
 				target = pieceIdentify(square)
 				if target == "":
 					legalMoves[square] = move
 					continue
-				if colorChecker(target) == "b":
+				if colorChecker(target) == enemy:
 					legalMoves[square] = capture
 				break
-
-			#RIGHT
-			square = where
-			while square not in boardRightEdge:
-				square += 1
-				target = pieceIdentify(square)
-				if target == "":
-					legalMoves[square] = move
-					continue
-				if colorChecker(target) == "b":
-					legalMoves[square] = capture
-				break
-			#DOWN
 	#White Knight
 	
 	#White Bishop
@@ -326,7 +300,19 @@ def liftedLegalMoves(where):
 	print(moveLights)
 	# CRASH FIX: askSquare() replaces int(input(...)). A typo or a
 	# number above 63 used to crash on the next line.
+	#
+	# The drop must be a lit square: a move (yellow), a capture (red), or
+	# the square it was lifted from (green, putting the piece back).
+	# Before, any square was accepted, even one holding your own piece.
 	dropped = askSquare("enter piece to be placed: ")
+	while legalMoves[dropped] not in (move, capture, lift):
+		print("That isn't a legal square for this piece. Pick a lit square.")
+		dropped = askSquare("enter piece to be placed: ")
+	if dropped == where:
+		# Piece put back where it was: nothing moves.
+		print(ledToSend(boardLight64))
+		print(boardState)
+		return
 	boardState[dropped] = boardState[where]
 	boardState[where] = ""
 	checkerReset = ledToSend(boardLight64)
